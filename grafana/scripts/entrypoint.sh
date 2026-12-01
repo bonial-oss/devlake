@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 # Licensed to the Apache Software Foundation (ASF) under one or more
 # contributor license agreements.  See the NOTICE file distributed with
 # this work for additional information regarding copyright ownership.
@@ -165,6 +165,20 @@ fi
 /run.sh "$@" &
 GRAFANA_PID=$!
 
+# This script stays PID 1 while it sets up the datasource and then waits for
+# Grafana. The kernel drops SIGTERM to a PID 1 that has no handler, so without
+# this trap `docker stop` never reaches Grafana and kills it after the grace
+# period. Forward the signal and wait for Grafana's graceful shutdown.
+stop_grafana() {
+  echo "Signal received; stopping Grafana (pid ${GRAFANA_PID})"
+  kill -TERM "$GRAFANA_PID" 2>/dev/null || true
+  while kill -0 "$GRAFANA_PID" 2>/dev/null; do
+    wait "$GRAFANA_PID" 2>/dev/null || true
+  done
+  exit 0
+}
+trap stop_grafana TERM INT
+
 # Wait for Grafana API
 echo "Waiting for Grafana API..."
 for i in $(seq 1 60); do
@@ -271,6 +285,9 @@ fi
 
 echo "Creating datasource via API..."
 DATASOURCE_OK=false
+# The grafana/grafana image (Alpine/busybox) ships no bash, so stay POSIX sh.
+NL='
+'
 for i in $(seq 1 10); do
   # "|| true": a failing curl must not end this script (set -e) and with it the
   # container; the status check below reports the problem instead.
@@ -278,7 +295,8 @@ for i in $(seq 1 10); do
     -H "Content-Type: application/json" \
     -d @"$PAYLOAD_FILE" 2>&1) || true
   STATUS="${RESPONSE##*HTTP_STATUS=}"
-  RESPONSE="${RESPONSE%$'\n'HTTP_STATUS=*}"
+  RESPONSE="${RESPONSE%HTTP_STATUS=*}"
+  RESPONSE="${RESPONSE%"$NL"}"
 
   if [ "$STATUS" = "401" ] || [ "$STATUS" = "403" ]; then
     # Retrying cannot help: the credentials do not match the Grafana admin.
