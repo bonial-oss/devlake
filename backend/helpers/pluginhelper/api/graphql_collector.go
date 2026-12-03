@@ -279,7 +279,7 @@ func (collector *GraphqlCollector) fetchAsync(reqData *GraphqlRequestData, handl
 			hasNonIgnorableDataErrors := false
 			for _, dataError := range dataErrors {
 				if isIgnorableGraphqlQueryError(dataError) {
-					logger.Warn(nil, "skipping unresolvable node in graphql query: %s", dataError.Error())
+					logger.Warn(dataError, "skipping item that may have been transferred or deleted")
 					continue
 				}
 				hasNonIgnorableDataErrors = true
@@ -348,14 +348,17 @@ func (collector *GraphqlCollector) HasError() bool {
 	return len(collector.workerErrors) > 0
 }
 
-// isIgnorableGraphqlQueryError reports whether a GraphQL data error refers to a
-// node that can no longer be resolved, for example an issue or pull request that
-// was deleted or transferred. GitHub returns these as
-// "Could not resolve to a <Type> with the <field> of <value>." for any node
-// type, so when such an error applies to a single node in a batched query that
-// node should be skipped rather than failing the whole query.
+// isIgnorableGraphqlQueryError reports whether err means the queried issue or
+// pull request is no longer visible upstream, so it can be skipped. GitHub and
+// Linear word this differently.
 func isIgnorableGraphqlQueryError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "Could not resolve to a")
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "Could not resolve to an Issue") ||
+		strings.Contains(msg, "Could not resolve to a PullRequest") ||
+		strings.Contains(msg, "Entity not found: Issue")
 }
 
 var _ plugin.SubTask = (*GraphqlCollector)(nil)

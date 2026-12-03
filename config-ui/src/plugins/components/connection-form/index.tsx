@@ -55,6 +55,9 @@ const buildUpdateTestPayload = (connection: any, values: any, customHeaders: ICu
   cloudId: isEqual(connection?.cloudId, values.cloudId) ? undefined : values.cloudId,
   clientId: isEqual(connection?.clientId, values.clientId) ? undefined : values.clientId,
   clientSecret: isEqual(connection?.clientSecret, values.clientSecret) ? undefined : values.clientSecret,
+  apiKey: isEqual(connection?.apiKey, values.apiKey) ? undefined : values.apiKey,
+  applicationKey: isEqual(connection?.applicationKey, values.applicationKey) ? undefined : values.applicationKey,
+  webUrl: isEqual(connection?.webUrl, values.webUrl) ? undefined : values.webUrl,
   proxy: isEqual(connection?.proxy, values.proxy) ? undefined : values.proxy,
   rateLimitPerHour: isEqual(connection?.rateLimitPerHour, values.rateLimitPerHour)
     ? undefined
@@ -64,6 +67,7 @@ const buildUpdateTestPayload = (connection: any, values: any, customHeaders: ICu
   organization: isEqual(connection?.organization, values.organization) ? undefined : values.organization,
   enterprise: isEqual(connection?.enterprise, values.enterprise) ? undefined : values.enterprise,
   customHeaders: isEqual(connection?.customHeaders, customHeaders) ? undefined : customHeaders,
+  timezone: isEqual(connection?.timezone, values.timezone) ? undefined : values.timezone,
 });
 
 const buildCreateTestPayload = (initialValues: any, values: any, customHeaders: ICustomHeader[] | undefined) =>
@@ -80,6 +84,9 @@ const buildCreateTestPayload = (initialValues: any, values: any, customHeaders: 
     'cloudId',
     'clientId',
     'clientSecret',
+    'apiKey',
+    'applicationKey',
+    'webUrl',
     'accessKeyId',
     'secretAccessKey',
     'region',
@@ -94,6 +101,7 @@ const buildCreateTestPayload = (initialValues: any, values: any, customHeaders: 
     'organization',
     'enterprise',
     'customHeaders',
+    'timezone',
   ]);
 
 interface Props {
@@ -107,6 +115,7 @@ export const ConnectionForm = ({ plugin, connectionId, onSuccess }: Props) => {
   const [values, setValues] = useState<any>({});
   const [errors, setErrors] = useState<Record<string, any>>({});
   const [operating, setOperating] = useState(false);
+  const [testResult, setTestResult] = useState<any>(null);
 
   const dispatch = useAppDispatch();
   const connection = useAppSelector((state) => selectConnection(state, `${plugin}-${connectionId}`));
@@ -117,7 +126,14 @@ export const ConnectionForm = ({ plugin, connectionId, onSuccess }: Props) => {
 
   const pluginConfig = getPluginConfig(plugin);
   const name = pluginConfig?.name;
-  const { docLink = '', fields = [], initialValues = {} } = pluginConfig?.connection ?? {};
+  const {
+    docLink = '',
+    fields = [],
+    initialValues = {},
+    formatTestMessage,
+    onTestSuccess,
+    renderTestSummary,
+  } = pluginConfig?.connection ?? {};
 
   const disabled = useMemo(() => {
     return Object.values(errors).some(Boolean);
@@ -131,23 +147,53 @@ export const ConnectionForm = ({ plugin, connectionId, onSuccess }: Props) => {
 
   const handleTest = async () => {
     const isUpdate = type === 'update' && !!connectionId;
-    const [success, res] = await operator(
-      () =>
-        isUpdate
-          ? API.connection.test(
+    const showPluginMessage = !!pluginConfig.connection.showTestResultMessage;
+    const usesCustomTestUi = !!(formatTestMessage || onTestSuccess || renderTestSummary);
+    let testResponse: any;
+    const [requestSuccess, res] = await operator(
+      async () => {
+        testResponse = isUpdate
+          ? await API.connection.test(
               plugin,
               connectionId,
               buildUpdateTestPayload(connection, values, sanitizedCustomHeaders),
             )
-          : API.connection.testOld(plugin, buildCreateTestPayload(initialValues, values, sanitizedCustomHeaders)),
+          : await API.connection.testOld(plugin, buildCreateTestPayload(initialValues, values, sanitizedCustomHeaders));
+        return testResponse;
+      },
       {
         setOperating,
         formatMessage: () => 'Test Connection Successfully.',
-        hideToast: !!pluginConfig.connection.showTestResultMessage,
+        hideToast: usesCustomTestUi || showPluginMessage,
       },
     );
 
-    if (success && pluginConfig.connection.showTestResultMessage) {
+    if (!requestSuccess) {
+      setTestResult(null);
+      return;
+    }
+
+    if (usesCustomTestUi && res) {
+      setTestResult(res);
+      const connectionOk = res.success !== false;
+      if (!renderTestSummary) {
+        const toastMessage =
+          formatTestMessage?.(res) ?? (connectionOk ? 'Test Connection Successfully.' : 'Test Connection Failed.');
+        if (connectionOk) {
+          message.success(toastMessage);
+        } else {
+          message.error(toastMessage);
+        }
+      }
+      if (connectionOk) {
+        onTestSuccess?.(res, {
+          setValues: (patch) => setValues((prev: any) => ({ ...prev, ...patch })),
+        });
+      }
+      return;
+    }
+
+    if (showPluginMessage) {
       message.success(res?.message || 'Test Connection Successfully.');
     }
   };
@@ -174,15 +220,17 @@ export const ConnectionForm = ({ plugin, connectionId, onSuccess }: Props) => {
 
   return (
     <Flex vertical gap="small">
-      <Alert
-        message={
-          <>
-            {' '}
-            If you run into any problems while creating a new connection for {name},{' '}
-            <ExternalLink link={docLink}>check out this doc</ExternalLink>.
-          </>
-        }
-      />
+      {docLink && (
+        <Alert
+          message={
+            <>
+              {' '}
+              If you run into any problems while creating a new connection for {name},{' '}
+              <ExternalLink link={docLink}>check out this doc</ExternalLink>.
+            </>
+          }
+        />
+      )}
       <Form
         type={type}
         name={name}
@@ -193,6 +241,7 @@ export const ConnectionForm = ({ plugin, connectionId, onSuccess }: Props) => {
         setValues={setValues}
         setErrors={setErrors}
       />
+      {testResult && renderTestSummary?.(testResult)}
       <Flex justify="flex-end" gap="small">
         <Button loading={operating} disabled={disabled} onClick={handleTest}>
           Test Connection

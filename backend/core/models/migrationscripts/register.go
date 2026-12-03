@@ -159,5 +159,6 @@ func All() []plugin.MigrationScript {
 		new(expandDomainTextColumns),
 		new(addProjectPrMetricsProjectNameIndex),
 		new(addReadyForReviewDateToPr),
+		new(addIdTokenToAuthSessions),
 	}
 }

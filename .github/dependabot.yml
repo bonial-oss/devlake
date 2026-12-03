@@ -58,9 +58,6 @@ updates:
       # The Go toolchain directive is coupled to the CI bootstrap version and
       # to the golang base images; it is raised deliberately, never by a bot.
       - dependency-name: go
-      # git2go is ABI-coupled to the libgit2 version installed in the builder
-      # image. A mismatch fails at link time, so this is always manual.
-      - dependency-name: github.com/libgit2/git2go/*
       # swag v2 is still a release candidate and requires regenerating every
       # swagger annotation. Tracked as an externally gated upgrade.
       - dependency-name: github.com/swaggo/swag
@@ -120,6 +117,7 @@ updates:
       - /backend/python
       - /backend/python/pydevlake
       - /backend/python/plugins/azuredevops
+      - /backend/python/plugins/glpi
       - /backend/python/plugins/redmine
       - /backend/python/plugins/zephyr
       - /backend/python/test/fakeplugin
@@ -140,17 +138,11 @@ updates:
           - minor
           - patch
     ignore:
-      # pydevlake is written against Pydantic 1 and SQLModel 0.0.8. SQLModel is
-      # still pre-1.0, so SemVer treats even 0.0.8 -> 0.0.30 as a patch, yet that
-      # release pulls in SQLAlchemy 2 and Pydantic 2 and breaks
-      # `pydevlake/model.py` with "Passing primary_key is not supported when also
-      # passing a sa_column". Verified on a fork: the bump landed in the group
-      # and turned unit-test and test-e2e red.
-      # Drop both entries once pydevlake has been migrated to Pydantic 2.
+      # SQLModel is still pre-1.0, so SemVer treats every 0.0.x release as a
+      # patch, yet they change behavior: 0.0.48 rejects naive datetimes (which
+      # pydevlake stores) and pulls in SQLAlchemy 2.1. Bump it by hand and run
+      # the Python unit tests plus test-e2e (fakeplugin).
       - dependency-name: sqlmodel
-      - dependency-name: pydantic
-        update-types:
-          - version-update:semver-major
 
   # ------------------------------------------------------------- Docker ----
   #
@@ -161,12 +153,13 @@ updates:
   # `latest` and are left untouched.
   #
   # Note on Docker tag semantics: language base images encode their version in
-  # the tag, so `node:24 -> node:25` is a major update while
+  # the tag, so `node:26 -> node:27` is a major update while
   # `python:3.11 -> python:3.14` would count as a minor one. All three images
-  # define a runtime rather than a dependency: the Python tag has to match what
-  # the Poetry lockfiles resolve against, and the Go tag has to match the `go`
-  # directive in backend/go.mod and the toolchain used by CI. They are raised
-  # deliberately, so they are ignored here.
+  # define a runtime rather than a dependency: the Python tag has to match the
+  # `python` constraint in the pyproject.toml files (installed with uv), and
+  # the Go tag has to match the `go` directive in backend/go.mod and the
+  # toolchain used by CI. They are raised deliberately, so they are ignored
+  # here.
   - package-ecosystem: docker
     directories:
       - /backend
@@ -191,14 +184,15 @@ updates:
           - patch
     ignore:
       # MySQL 8.4 is the selected LTS line. The registry also exposes unrelated
-      # higher numeric tags (currently 26.7.0), which Dependabot treats as a
+      # higher numeric tags (currently 26.10.0), which Dependabot treats as a
       # valid major upgrade; changing the database major is always manual.
       - dependency-name: mysql
         update-types:
           - version-update:semver-major
-      # The build image tracks the active LTS line. Node 26 is not an LTS
-      # release, and a trial run confirmed that without this rule Dependabot
-      # proposes moving from 24 to 25.
+      # The build image tracks the active LTS line. Majors are raised
+      # deliberately once the next even release becomes LTS; odd releases are
+      # never LTS, and a trial run confirmed that without this rule Dependabot
+      # proposes them (24 -> 25).
       - dependency-name: node
         update-types:
           - version-update:semver-major

@@ -46,7 +46,6 @@ const maxExtraDeepenRounds = 10
 // CloneRepoConfig is the configuration for the CloneRepo method
 // the subtask should run in Full Sync mode whenever the configuration is changed
 type CloneRepoConfig struct {
-	UseGoGit        *bool
 	SkipCommitStat  *bool
 	SkipCommitFiles *bool
 	NoShallowClone  bool
@@ -73,7 +72,6 @@ func NewGitcliCloner(ctx plugin.SubTaskContext, localDir string) (*GitcliCloner,
 		SubTaskContext: ctx,
 		Params:         taskData.Options.GitExtractorApiParams,
 		SubtaskConfig: CloneRepoConfig{
-			UseGoGit:        taskData.Options.UseGoGit,
 			SkipCommitStat:  taskData.Options.SkipCommitStat,
 			SkipCommitFiles: taskData.Options.SkipCommitFiles,
 			NoShallowClone:  taskData.Options.NoShallowClone,
@@ -97,7 +95,7 @@ func NewGitcliCloner(ctx plugin.SubTaskContext, localDir string) (*GitcliCloner,
 func (g *GitcliCloner) prepareSync() errors.Error {
 	taskData := g.taskData
 	// Disable automatic (detached) gc/maintenance after clone/fetch. Otherwise git may
-	// repack the repo in the background while libgit2 is already reading it, which
+	// repack the repo in the background while the collector is reading it, which
 	// makes temporary pack files (.tmp-<pid>-pack-*.idx) vanish and the collection fail.
 	g.globalConfigArgs = append(g.globalConfigArgs,
 		"-c", "gc.auto=0",
@@ -203,7 +201,7 @@ func (g *GitcliCloner) CloneRepo() errors.Error {
 		// The caller (e.g. the github blueprint) asked for the whole history. A shallow
 		// clone (--depth=1 --shallow-since) leaves out anything older than the incremental
 		// window and drops boundary commits whose first parent isn't in the fetched pack
-		// (that's the ErrObjectNotFound skip over in repo_gogit/repo_libgit2). Those gaps
+		// (that's the shallow-boundary skip in repo_gitcli's CollectCommits). Those gaps
 		// break refdiff's commit graph and the DORA PR->deployment linkage, so do a full
 		// clone instead.
 		//
@@ -218,7 +216,7 @@ func (g *GitcliCloner) CloneRepo() errors.Error {
 		if g.taskData.Options.NoShallowClone {
 			// data source does not support shallow clone
 			//   1. perform a full clone to accommodate
-			//   2. perform a local shallow clone to reduce the libgit2 memory usage
+			//   2. perform a local shallow clone so the collector reads a smaller repo
 			if err := g.doubleClone(); err != nil {
 				return err
 			}
@@ -232,8 +230,8 @@ func (g *GitcliCloner) CloneRepo() errors.Error {
 			return err
 		}
 		g.deepenUntilSince()
-		g.success = true
 	}
+	g.success = true
 	return nil
 }
 
@@ -427,6 +425,10 @@ func (g *GitcliCloner) git(env []string, dir string, gitcmd string, args ...stri
 func (g *GitcliCloner) gitCommand(env []string, dir string, gitcmd string, args ...string) *exec.Cmd {
 	g.logger.Debug("git %s %v", gitcmd, sanitizeArgs(args)) // CWE-532: sanitize before logging
 	cmdArgs := append([]string{}, g.globalConfigArgs...)
+	if dir != "" {
+		// dir is always a bare clone; see gitRunner.command for why --git-dir is passed
+		cmdArgs = append(cmdArgs, "--git-dir="+dir)
+	}
 	cmdArgs = append(cmdArgs, gitcmd)
 	cmdArgs = append(cmdArgs, args...)
 	cmd := exec.CommandContext(g.ctx.GetContext(), "git", cmdArgs...)
